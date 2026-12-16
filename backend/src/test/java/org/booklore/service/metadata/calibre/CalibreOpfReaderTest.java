@@ -132,6 +132,51 @@ class CalibreOpfReaderTest {
         assertThat(reader.read(opf).orElseThrow().getPublishedDate()).isEqualTo(LocalDate.of(1867, 9, 14));
     }
 
+    /** Exactly what Calibre 9.18 writes for a comma-separated custom column "Awards" (#awards). */
+    private static final String AWARDS_META = """
+                <meta name="calibre:user_metadata:#awards" content="{&quot;table&quot;: &quot;custom_column_2&quot;, &quot;column&quot;: &quot;value&quot;, &quot;datatype&quot;: &quot;text&quot;, &quot;is_multiple&quot;: &quot;|&quot;, &quot;kind&quot;: &quot;field&quot;, &quot;name&quot;: &quot;Awards&quot;, &quot;search_terms&quot;: [&quot;#awards&quot;], &quot;label&quot;: &quot;awards&quot;, &quot;colnum&quot;: 2, &quot;display&quot;: {&quot;is_names&quot;: false, &quot;description&quot;: &quot;Major literary awards won or shortlisted for&quot;}, &quot;is_custom&quot;: true, &quot;is_category&quot;: true, &quot;link_column&quot;: &quot;value&quot;, &quot;category_sort&quot;: &quot;value&quot;, &quot;is_csp&quot;: false, &quot;is_editable&quot;: true, &quot;rec_index&quot;: 23, &quot;#value#&quot;: [&quot;Kirkus Prize Winner&quot;, &quot;Pulitzer Prize for Fiction Winner&quot;, &quot;National Book Critics Circle Award for Fiction Finalist&quot;], &quot;#extra#&quot;: null, &quot;is_multiple2&quot;: {&quot;cache_to_list&quot;: &quot;|&quot;, &quot;ui_to_list&quot;: &quot;,&quot;, &quot;list_to_ui&quot;: &quot;, &quot;}}"/>
+            """;
+
+    @Test
+    void read_turnsTheCalibreAwardsColumnIntoTags() throws IOException {
+        Path opf = writeOpf("""
+                    <dc:title>The Nickel Boys</dc:title>
+                    <dc:creator opf:role="aut">Colson Whitehead</dc:creator>
+                    <dc:subject>Fiction</dc:subject>
+                """ + AWARDS_META);
+
+        BookMetadata metadata = reader.read(opf).orElseThrow();
+
+        assertThat(metadata.getTags()).containsExactlyInAnyOrder(
+                "Kirkus Prize Winner", "Pulitzer Prize for Fiction Winner", "National Book Critics Circle Award for Fiction Finalist");
+        assertThat(metadata.getCategories()).containsExactly("Fiction");
+    }
+
+    @Test
+    void read_readsMappedCustomColumnsFromOpf2Meta() throws IOException {
+        Path opf = writeOpf("""
+                    <dc:title>The Test Book</dc:title>
+                    <meta name="calibre:user_metadata:#subtitle" content="{&quot;datatype&quot;: &quot;text&quot;, &quot;#value#&quot;: &quot;A Subtitle&quot;}"/>
+                """);
+
+        assertThat(reader.read(opf).orElseThrow().getSubtitle()).isEqualTo("A Subtitle");
+    }
+
+    @Test
+    void read_ignoresUnmappedEmptyOrBrokenCustomColumns() throws IOException {
+        Path opf = writeOpf("""
+                    <dc:title>The Test Book</dc:title>
+                    <meta name="calibre:user_metadata:#magazine" content="{&quot;datatype&quot;: &quot;text&quot;, &quot;#value#&quot;: &quot;Analog&quot;}"/>
+                    <meta name="calibre:user_metadata:#awards" content="{&quot;datatype&quot;: &quot;text&quot;, &quot;#value#&quot;: null}"/>
+                    <meta name="calibre:user_metadata:#extra_tags" content="not json"/>
+                """);
+
+        BookMetadata metadata = reader.read(opf).orElseThrow();
+
+        assertThat(metadata.getTitle()).isEqualTo("The Test Book");
+        assertThat(metadata.getTags()).isNullOrEmpty();
+    }
+
     @Test
     void read_returnsEmptyForAFileThatIsNotXml() throws IOException {
         Path opf = folder.resolve(CalibreOpfReader.OPF_FILE_NAME);

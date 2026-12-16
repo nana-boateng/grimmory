@@ -61,6 +61,11 @@ public class EpubMetadataExtractor implements FileMetadataExtractor {
             Map.entry("applebooks", BookMetadata.BookMetadataBuilder::applebooksId)
     );
 
+    private static final String CALIBRE_OPF2_USER_METADATA_PREFIX = "calibre:user_metadata:";
+
+    /** Calibre custom columns whose values become Grimmory tags ({@code #awards}: major literary awards). */
+    private static final Set<String> CALIBRE_TAG_COLUMNS = Set.of("#extra_tags", "#awards");
+
     private static final Map<String, BiConsumer<BookMetadata.BookMetadataBuilder, String>> CALIBRE_FIELD_MAPPINGS = Map.ofEntries(
             Map.entry("#subtitle", BookMetadata.BookMetadataBuilder::subtitle),
             Map.entry("#pagecount", (builder, value) -> safeParseInt(value, builder::pageCount)),
@@ -225,6 +230,17 @@ public class EpubMetadataExtractor implements FileMetadataExtractor {
                                 extractCalibreUserMetadata(objectMapper.readTree(content), builderMeta, moods, tags);
                             } catch (Exception e) {
                                 log.debug("Failed to parse calibre:user_metadata: {}", e.getMessage());
+                            }
+                        } else if (name.startsWith(CALIBRE_OPF2_USER_METADATA_PREFIX)) {
+                            // OPF 2.0, which Calibre uses for the metadata.opf it keeps in each book folder,
+                            // stores one custom column per <meta name="calibre:user_metadata:#label">. Read it
+                            // the same way as the single OPF 3 block above.
+                            try {
+                                ObjectNode single = objectMapper.createObjectNode();
+                                single.set(name.substring(CALIBRE_OPF2_USER_METADATA_PREFIX.length()), objectMapper.readTree(content));
+                                extractCalibreUserMetadata(single, builderMeta, moods, tags);
+                            } catch (Exception e) {
+                                log.debug("Failed to parse {}: {}", name, e.getMessage());
                             }
                         }
 
@@ -449,7 +465,7 @@ public class EpubMetadataExtractor implements FileMetadataExtractor {
                 if (valueNode == null || valueNode.isNull()) continue;
 
 
-                if ("#moods".equals(fieldName) || "#extra_tags".equals(fieldName)) {
+                if ("#moods".equals(fieldName) || CALIBRE_TAG_COLUMNS.contains(fieldName)) {
                     String value = valueNode.isArray() ? valueNode.toString() : valueNode.asText().trim();
                     if (value.isEmpty() || "null".equals(value)) continue;
                     extractSetField(value, "#moods".equals(fieldName) ? moodsSet : tagsSet);
